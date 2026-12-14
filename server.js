@@ -2247,7 +2247,7 @@ async function api(req,res,url){
       const day=today(); const validations=user.role==='REVIEWER'?db.prepare('SELECT COUNT(*) c,COALESCE(SUM(review_seconds),0) review_secs FROM reviews WHERE business_day=? AND user_id=?').get(day,user.id):db.prepare('SELECT COUNT(*) c,COALESCE(SUM(review_seconds),0) review_secs FROM reviews WHERE business_day=?').get(day);
       const active=user.role==='REVIEWER'?db.prepare(`SELECT COALESCE(SUM(CASE WHEN ended_at IS NULL THEN MAX(0,CAST((julianday(last_heartbeat_at)-julianday(started_at))*86400 AS INTEGER)) ELSE COALESCE(seconds,0) END),0) secs FROM work_sessions WHERE business_day=? AND user_id=?`).get(day,user.id):db.prepare(`SELECT COALESCE(SUM(CASE WHEN ended_at IS NULL THEN MAX(0,CAST((julianday(last_heartbeat_at)-julianday(started_at))*86400 AS INTEGER)) ELSE COALESCE(seconds,0) END),0) secs FROM work_sessions WHERE business_day=?`).get(day);
       const completed=user.role==='REVIEWER'?db.prepare("SELECT COUNT(*) c FROM transactions WHERE completion_day=? AND reviewer_id=?").get(day,user.id):db.prepare("SELECT COUNT(*) c FROM transactions WHERE completion_day=?").get(day);
-      const pending=user.role==='REVIEWER'?db.prepare("SELECT COUNT(*) c FROM transactions WHERE reviewer_id=? AND status IN ('ASSIGNED','IN_REVIEW','NEEDS_INFO')").get(user.id):db.prepare("SELECT COUNT(*) c FROM transactions WHERE status IN ('UNASSIGNED','ASSIGNED','IN_REVIEW','NEEDS_INFO')").get();
+      const pending=user.role==='REVIEWER'?db.prepare("SELECT COUNT(*) c FROM transactions WHERE reviewer_id=? AND status IN ('ASSIGNED','IN_REVIEW')").get(user.id):db.prepare("SELECT COUNT(*) c FROM transactions WHERE status IN ('UNASSIGNED','ASSIGNED','IN_REVIEW','NEEDS_INFO')").get();
       const latest=db.prepare('SELECT * FROM pleo_sync_runs ORDER BY id DESC LIMIT 1').get()||null; return json(res,200,{counts,validationsToday:validations.c||0,activeSecondsToday:active.secs||0,reviewSecondsToday:validations.review_secs||0,completedToday:completed.c||0,pending:pending.c||0,latestSync:latest});
     }
     if(req.method==='GET'&&url.pathname==='/api/team'){
@@ -2264,7 +2264,7 @@ async function api(req,res,url){
         (SELECT COUNT(*) FROM reviews r WHERE r.user_id=usr.id AND r.business_day BETWEEN ?1 AND ?2 AND r.decision='NEEDS_INFO') needs_info_today,
         (SELECT COALESCE(SUM(r.review_seconds),0) FROM reviews r WHERE r.user_id=usr.id AND r.business_day BETWEEN ?1 AND ?2) review_seconds_today,
         (SELECT COALESCE(SUM(CASE WHEN w.ended_at IS NULL THEN MAX(0,CAST((julianday(w.last_heartbeat_at)-julianday(w.started_at))*86400 AS INTEGER)) ELSE COALESCE(w.seconds,0) END),0) FROM work_sessions w WHERE w.user_id=usr.id AND w.business_day BETWEEN ?1 AND ?2) active_seconds_today,
-        (SELECT COUNT(*) FROM transactions t WHERE t.reviewer_id=usr.id AND t.status IN ('ASSIGNED','IN_REVIEW','NEEDS_INFO')) pending,
+        (SELECT COUNT(*) FROM transactions t WHERE t.reviewer_id=usr.id AND t.status IN ('ASSIGNED','IN_REVIEW')) pending,
         (SELECT COUNT(*) FROM work_sessions w WHERE w.user_id=usr.id AND w.ended_at IS NULL) active_sessions
         FROM users usr WHERE usr.active=1 AND usr.role='REVIEWER' ORDER BY usr.name`).all(from,to);
       return json(res,200,{day:from===to?from:null,from,to,rows:rows.map(r=>({...r,avg_seconds:r.validations_today?Math.round(r.review_seconds_today/r.validations_today):0}))});
@@ -2426,24 +2426,20 @@ async function api(req,res,url){
         (SELECT COUNT(*) FROM allocation_events e WHERE e.reviewer_id=usr.id AND e.kind='NEW' AND e.carried_over=0 AND (?1 IS NULL OR e.allocation_day>=?1) AND (?2 IS NULL OR e.allocation_day<=?2)) new_assigned,
         (SELECT COALESCE(SUM(x.row_count),0) FROM assignment_import_rows x WHERE x.reviewer_id=usr.id AND x.run_id IN (SELECT MAX(ir.id) FROM assignment_import_runs ir WHERE (?1 IS NULL OR ir.import_day>=?1) AND (?2 IS NULL OR ir.import_day<=?2) GROUP BY ir.import_day)) file_rows,
         (SELECT COUNT(*) FROM reviews r WHERE r.user_id=usr.id AND r.decision IN ('APPROVED','REJECTED','NEEDS_INFO') AND (?1 IS NULL OR r.business_day>=?1) AND (?2 IS NULL OR r.business_day<=?2)) completed,
-        (SELECT COUNT(*) FROM transactions t WHERE t.reviewer_id=usr.id AND t.status IN ('ASSIGNED','IN_REVIEW','NEEDS_INFO') AND EXISTS (SELECT 1 FROM allocation_events e WHERE e.transaction_id=t.id AND e.reviewer_id=usr.id AND (?1 IS NULL OR e.allocation_day>=?1) AND (?2 IS NULL OR e.allocation_day<=?2))) pending,
+        (SELECT COUNT(*) FROM transactions t WHERE t.reviewer_id=usr.id AND t.status IN ('ASSIGNED','IN_REVIEW') AND EXISTS (SELECT 1 FROM allocation_events e WHERE e.transaction_id=t.id AND e.reviewer_id=usr.id AND (?1 IS NULL OR e.allocation_day>=?1) AND (?2 IS NULL OR e.allocation_day<=?2))) pending,
         (SELECT COUNT(*) FROM reviews r WHERE r.user_id=usr.id AND r.decision='APPROVED' AND (?1 IS NULL OR r.business_day>=?1) AND (?2 IS NULL OR r.business_day<=?2)) approved,
         (SELECT COUNT(*) FROM reviews r WHERE r.user_id=usr.id AND r.decision='REJECTED' AND (?1 IS NULL OR r.business_day>=?1) AND (?2 IS NULL OR r.business_day<=?2)) rejected,
         (SELECT COUNT(*) FROM reviews r WHERE r.user_id=usr.id AND r.decision='NEEDS_INFO' AND (?1 IS NULL OR r.business_day>=?1) AND (?2 IS NULL OR r.business_day<=?2)) needs_info,
         (SELECT COALESCE(SUM(t.amount),0) FROM transactions t WHERE t.reviewer_id=usr.id AND t.status IN ('APPROVED','REJECTED') AND (?1 IS NULL OR date(t.completed_at)>=date(?1)) AND (?2 IS NULL OR date(t.completed_at)<=date(?2))) amount_reviewed_total,
-        (SELECT COALESCE(SUM(CASE WHEN w.ended_at IS NULL THEN MAX(0,CAST((julianday(w.last_heartbeat_at)-julianday(w.started_at))*86400 AS INTEGER)) ELSE COALESCE(w.seconds,0) END),0) FROM work_sessions w WHERE w.user_id=usr.id AND (?1 IS NULL OR date(w.started_at)>=date(?1)) AND (?2 IS NULL OR date(w.started_at)<=date(?2))) active_seconds,
-        (SELECT COALESCE(AVG((julianday(t.completed_at)-julianday(t.allocated_at))*86400),0) FROM transactions t WHERE t.reviewer_id=usr.id AND t.completed_at IS NOT NULL AND t.allocated_at IS NOT NULL AND (?1 IS NULL OR date(t.completed_at)>=date(?1)) AND (?2 IS NULL OR date(t.completed_at)<=date(?2))) elapsed_tat_avg_seconds,
-        (SELECT MIN(t.allocated_at) FROM transactions t WHERE t.reviewer_id=usr.id AND t.status IN ('ASSIGNED','IN_REVIEW','NEEDS_INFO') AND EXISTS (SELECT 1 FROM allocation_events e WHERE e.transaction_id=t.id AND e.reviewer_id=usr.id AND (?1 IS NULL OR e.allocation_day>=?1) AND (?2 IS NULL OR e.allocation_day<=?2))) oldest_pending_allocated_at
+        (SELECT COALESCE(SUM(CASE WHEN w.ended_at IS NULL THEN MAX(0,CAST((julianday(w.last_heartbeat_at)-julianday(w.started_at))*86400 AS INTEGER)) ELSE COALESCE(w.seconds,0) END),0) FROM work_sessions w WHERE w.user_id=usr.id AND (?1 IS NULL OR date(w.started_at)>=date(?1)) AND (?2 IS NULL OR date(w.started_at)<=date(?2))) active_seconds
         FROM users usr WHERE usr.active=1 AND usr.role='REVIEWER' ORDER BY usr.name`).all(from,to);
       const nowMs=Date.now();
       const withComputed=rows.map(r=>({
         ...r,
         avg_active_seconds: r.completed? Math.round(r.active_seconds/r.completed):0,
-        elapsed_tat_avg_seconds: Math.round(r.elapsed_tat_avg_seconds||0),
-        oldest_pending_age_days: r.oldest_pending_allocated_at? Math.floor((nowMs-Date.parse(r.oldest_pending_allocated_at))/86400000):null,
-        backlog_over_1d: db.prepare(`SELECT COUNT(*) c FROM transactions WHERE reviewer_id=? AND status IN ('ASSIGNED','IN_REVIEW','NEEDS_INFO') AND allocated_at<=?`).get(r.id, iso(new Date(nowMs-86400000))).c,
-        backlog_over_3d: db.prepare(`SELECT COUNT(*) c FROM transactions WHERE reviewer_id=? AND status IN ('ASSIGNED','IN_REVIEW','NEEDS_INFO') AND allocated_at<=?`).get(r.id, iso(new Date(nowMs-3*86400000))).c,
-        backlog_over_7d: db.prepare(`SELECT COUNT(*) c FROM transactions WHERE reviewer_id=? AND status IN ('ASSIGNED','IN_REVIEW','NEEDS_INFO') AND allocated_at<=?`).get(r.id, iso(new Date(nowMs-7*86400000))).c,
+        backlog_over_1d: db.prepare(`SELECT COUNT(*) c FROM transactions WHERE reviewer_id=? AND status IN ('ASSIGNED','IN_REVIEW') AND allocated_at<=?`).get(r.id, iso(new Date(nowMs-86400000))).c,
+        backlog_over_3d: db.prepare(`SELECT COUNT(*) c FROM transactions WHERE reviewer_id=? AND status IN ('ASSIGNED','IN_REVIEW') AND allocated_at<=?`).get(r.id, iso(new Date(nowMs-3*86400000))).c,
+        backlog_over_7d: db.prepare(`SELECT COUNT(*) c FROM transactions WHERE reviewer_id=? AND status IN ('ASSIGNED','IN_REVIEW') AND allocated_at<=?`).get(r.id, iso(new Date(nowMs-7*86400000))).c,
       }));
       // Which import files the "Rows in file" column comes from: the latest
       // confirmed import of each day in the range.

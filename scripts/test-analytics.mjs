@@ -153,7 +153,6 @@ try{
   check('reviewer-ops: completed=1, approved=1', revRow?.completed===1 && revRow?.approved===1, JSON.stringify(revRow));
   check('reviewer-ops: pending=0', revRow?.pending===0);
   check('reviewer-ops: active_seconds recorded (>0)', revRow?.active_seconds>0, `active_seconds=${revRow?.active_seconds}`);
-  check('reviewer-ops: elapsed_tat_avg_seconds is a number, distinct field from active_seconds', typeof revRow?.elapsed_tat_avg_seconds==='number');
   check('reviewer-ops: amount_reviewed_total matches', round2(revRow?.amount_reviewed_total)===round2(txAmount));
 
   // --- Reviewer detail drill-down ---
@@ -246,7 +245,8 @@ try{
   check('removal: reviewed transaction is protected',september.p.protected>=1);
 
   // Completed includes every decision (including Need info), while Pending
-  // only includes open transactions assigned within the selected range.
+  // only includes undecided transactions assigned within the selected range —
+  // a Need info decision counts as verified, not pending.
   const remaining=(await req('/api/transactions?status=UNASSIGNED&limit=5',{cookie:adminCookie})).p.rows;
   const [olderPending,needInfoTx]=remaining;
   await req('/api/assign',{method:'POST',cookie:adminCookie,body:{reviewer_id:reviewerId,transaction_ids:[olderPending.id,needInfoTx.id]}});
@@ -264,10 +264,10 @@ try{
   x=await req(`/api/analytics/reviewers?dateFrom=${reviewDay}&dateTo=${reviewDay}`,{cookie:adminCookie});
   const todayRow=x.p.rows.find(r=>r.id===reviewerId);
   check('reviewer-ops: completed includes approved and need-info decisions',todayRow?.completed===2&&todayRow?.approved===1&&todayRow?.needs_info===1,JSON.stringify(todayRow));
-  check('reviewer-ops: pending only includes transactions assigned in selected range',todayRow?.pending===1,JSON.stringify(todayRow));
+  check('reviewer-ops: pending excludes Need info and older assignments',todayRow?.pending===0,JSON.stringify(todayRow));
   x=await req('/api/analytics/reviewers',{cookie:adminCookie});
   const allTimeRow=x.p.rows.find(r=>r.id===reviewerId);
-  check('reviewer-ops: all-time pending still includes older assignments',allTimeRow?.pending===2,JSON.stringify(allTimeRow));
+  check('reviewer-ops: all-time pending includes older undecided assignments only',allTimeRow?.pending===1,JSON.stringify(allTimeRow));
 
 } catch(e){
   console.log('FAIL - unexpected exception: '+e.message);

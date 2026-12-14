@@ -161,7 +161,7 @@ Shared filters: `month=YYYY-MM` (expands to first/last day of month, e.g. for an
 
 **Multi-currency**: every money figure is returned as an array of `{currency, amount, count}` grouped per currency — amounts in different currencies are never summed into one total, since no FX conversion model exists in this codebase.
 
-**Active validation time vs. Elapsed TAT**: `active_seconds` (reviewer-ops) comes only from recorded `work_sessions` (heartbeat-verified start/pause). `elapsed_tat_avg_seconds` is the wall-clock gap between `allocated_at` and `completed_at`. These are always separate fields, never combined, and the UI labels them accordingly.
+**Active validation time vs. Elapsed TAT**: `active_seconds` (reviewer-ops) comes only from recorded `work_sessions` (heartbeat-verified start/pause). Elapsed TAT (reviewer detail only, `elapsedTat`) is the wall-clock gap between `allocated_at` and `completed_at`. Reviewer `pending` counts only `ASSIGNED`/`IN_REVIEW` transactions: a Need info decision counts as verified. These are always separate fields, never combined, and the UI labels them accordingly.
 
 **Known scale limitation**: median-transaction and the `app_kv`-based patterns elsewhere in this codebase load matching rows into application memory rather than using an indexed SQL aggregate (SQLite has no `MEDIAN`). This is correct and fine at current data volumes; it would need revisiting before hundreds of thousands of transactions.
 
