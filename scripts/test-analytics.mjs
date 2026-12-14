@@ -162,7 +162,6 @@ try{
   check('reviewer-detail: completedQueue has the transaction', x.p.completedQueue.length===1 && x.p.completedQueue[0].id===txId);
   check('reviewer-detail: currentQueue is empty', x.p.currentQueue.length===0);
   check('reviewer-detail: sessions recorded', x.p.sessions.length>=1);
-  check('reviewer-detail: elapsedTat has the transaction with a numeric elapsed_seconds', x.p.elapsedTat[0]?.elapsed_seconds>=0);
   check('reviewer-detail: unknown reviewer id -> 404', (await req('/api/analytics/reviewers/999999',{cookie:adminCookie})).status===404);
 
   // --- Historical backfill: date bounds + idempotency (uses the DEMO fixture

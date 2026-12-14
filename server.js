@@ -2413,9 +2413,9 @@ async function api(req,res,url){
       return json(res,200,{filters:{from,to,project:scopeProject,owner:scopeOwner,category:scopeCategory,receipts:scopeReceipts,reviewer_id:scopeReviewer},reviewers,coverage:{first:coverage.first_day||null,last:coverage.last_day||null},totals,overall,receipts,monthly,daily,topUsers,topCategories,topMerchants,owner:owner_,projects,version:dataVersion()});
     }
     // === REVIEW OPERATIONS ===
-    // "Active validation time" (recorded work_sessions/heartbeat data) and
-    // "Elapsed TAT" (assigned_at -> completed_at wall-clock gap) are always
-    // kept as separate fields — never combined into one number.
+    // "Active validation time" comes only from recorded work_sessions
+    // (heartbeat data). Pending counts only undecided (ASSIGNED/IN_REVIEW)
+    // transactions: a Need info decision counts as verified.
     if(req.method==='GET'&&url.pathname==='/api/analytics/reviewers'){
       const u=requireAuth(req,res,['ADMIN','TEAM_LEAD','FINANCE_QC']);if(!u)return;
       const {from,to}=parseMonthOrRange(url);
@@ -2462,8 +2462,7 @@ async function api(req,res,url){
       const sessions=db.prepare(`SELECT w.id,w.transaction_id,w.started_at,w.ended_at,w.seconds,w.end_reason,t.merchant FROM work_sessions w JOIN transactions t ON t.id=w.transaction_id WHERE w.user_id=?1 AND (?2 IS NULL OR date(w.started_at)>=date(?2)) AND (?3 IS NULL OR date(w.started_at)<=date(?3)) ORDER BY w.started_at DESC LIMIT 200`).all(reviewerId,from,to);
       const currentQueue=db.prepare(`SELECT id,merchant,amount,currency,status,allocated_at,transaction_date FROM transactions WHERE reviewer_id=? AND status IN ('ASSIGNED','IN_REVIEW','NEEDS_INFO') ORDER BY allocated_at ASC`).all(reviewerId);
       const completedQueue=db.prepare(`SELECT id,merchant,amount,currency,status,decision,completed_at,transaction_date FROM transactions WHERE reviewer_id=?1 AND status IN ('APPROVED','REJECTED') AND (?2 IS NULL OR date(completed_at)>=date(?2)) AND (?3 IS NULL OR date(completed_at)<=date(?3)) ORDER BY completed_at DESC LIMIT 200`).all(reviewerId,from,to);
-      const elapsedTat=db.prepare(`SELECT id,merchant,allocated_at,completed_at,CAST((julianday(completed_at)-julianday(allocated_at))*86400 AS INTEGER) elapsed_seconds FROM transactions WHERE reviewer_id=?1 AND completed_at IS NOT NULL AND allocated_at IS NOT NULL AND (?2 IS NULL OR date(completed_at)>=date(?2)) AND (?3 IS NULL OR date(completed_at)<=date(?3)) ORDER BY completed_at DESC LIMIT 200`).all(reviewerId,from,to);
-      return json(res,200,{reviewer,filters:{from,to},dailyThroughput,decisionMix,categoriesReviewed,projectsReviewed,sessions,currentQueue,completedQueue,elapsedTat});
+      return json(res,200,{reviewer,filters:{from,to},dailyThroughput,decisionMix,categoriesReviewed,projectsReviewed,sessions,currentQueue,completedQueue});
     }
     if(req.method==='GET'&&url.pathname==='/api/transactions/export'){
       const from=url.searchParams.get('dateFrom'),to=url.searchParams.get('dateTo');
